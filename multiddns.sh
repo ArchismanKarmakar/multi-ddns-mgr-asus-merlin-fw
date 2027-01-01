@@ -383,7 +383,7 @@ web_mount() {
 web_unmount() {
 	[ ! -f "$WWW/$PAGE" ] || web_release
 	clear "$PAGE"
-	rm -f "${WEB_DIR:?}/$NAME.js" "${WEB_DIR:?}/status.json"
+	rm -f "${WEB_DIR:?}/$NAME.js" "${WEB_DIR:?}/status.json" "${WEB_DIR:?}/report.json"
 	[ ! -d "$WEB_DIR" ] || rmdir "$WEB_DIR" 2>/dev/null
 	return 0
 }
@@ -422,7 +422,8 @@ urldec() {
 #   REQUEST;KEY=value;...               settings
 #   REQUEST;...;SLOT=n;PROVIDER=...     and a service, SLOT=new for a new one
 #   REQUEST;S<n>_ON=0|1;...             switches services
-#   REQUEST;ACTION=refresh|sendall|send<n>|remove<n>|clearlog|update|uninstall
+#   REQUEST;ACTION=sendall|send<n>|remove<n>
+#   REQUEST;ACTION=refresh|doctor|checkupdate|update|restart|reset|clearlog|uninstall
 # with everything unusual written as %XX.
 web_apply() {
 	local val req kv key p rest n slot="" changed="" switched="" was="$ENABLED"
@@ -444,6 +445,16 @@ web_apply() {
 			if [ "$ENABLED" = 1 ] && active | grep -qx "$n"; then web_result "$req" "" "$(tell send "$n")"
 			else web_result "$req" "this service is switched off"; fi
 			return 0 ;;
+		ACTION=doctor) do_doctor >/dev/null; cp "$RUN_DIR/report.json" "$WEB_DIR/report.json"; web_result "$req"; return 0 ;;
+		ACTION=checkupdate)
+			if p=$(do_update check 2>"$RUN_DIR/err"); then web_result "$req" "" "" "$p"
+			else web_result "$req" "$(tail -n 1 "$RUN_DIR/err")"; fi
+			return 0 ;;
+		ACTION=restart)
+			if [ "$ENABLED" = 1 ]; then daemon_stop; web_result "$req" "" "$(do_enable)"
+			else web_result "$req" "Multi DDNS Manager is switched off"; fi
+			return 0 ;;
+		ACTION=reset) do_reset >/dev/null; web_result "$req"; return 0 ;;
 		ACTION=update)
 			if p=$(do_update 2>"$RUN_DIR/err"); then web_result "$req" "" "" "$(echo "$p" | tail -n 1)"
 			else web_result "$req" "$(tail -n 1 "$RUN_DIR/err")"; fi
@@ -487,12 +498,13 @@ bin_matches() { [ -f "$1" ] && { [ "$BIN_MD5" = any ] || [ "$(md5sum < "$1" | cu
 # put_file FROM TO: replace it, even while it is in use
 put_file() { cp "$1" "$2.new" && mv "$2.new" "$2" || die "could not write $2, is /jffs full?"; }
 
-all_files() { cat "$SELF" "$BASE_DIR/$NAME.js" "$BIN" 2>/dev/null | md5sum; }
+# all_files DIRECTORY: to compare two versions
+all_files() { cat "$1/$NAME.sh" "$1/$NAME.js" "$1/${NAME}d" 2>/dev/null | md5sum; }
 
-# do_update: fetch the latest version and install it over this one
+# do_update [check]: fetch the latest version and install it over this one, or only look
 do_update() {
 	local tmp="${RUN_DIR:?}/update" dir before rc=0
-	before=$(all_files)
+	before=$(all_files "$BASE_DIR")
 	rm -rf "${tmp:?}"; mkdir -p "$tmp"
 	if ! curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 180 "$URL_NEW" -o "$tmp/new.tar.gz" 2>"$RUN_DIR/curl.err"; then
 		echo "could not download it: $(sed -n 1p "$RUN_DIR/curl.err")" >&2; rc=1
@@ -502,11 +514,14 @@ do_update() {
 		for dir in "$tmp"/*/; do [ -f "$dir$NAME.sh" ] && break; done
 		if [ ! -f "$dir$NAME.sh" ] || ! sh -n "$dir$NAME.sh" 2>/dev/null; then
 			echo "the download is not usable, nothing was changed" >&2; rc=1
+		elif [ "$1" = check ]; then
+			if [ "$before" = "$(all_files "${dir%/}")" ]; then echo "This is the latest version."; else echo "There is an update on GitHub."; fi
 		else sh "$dir$NAME.sh" install >/dev/null || rc=1; fi
 	fi
 	rm -rf "${tmp:?}"
 	[ "$rc" = 0 ] || return 1
-	if [ "$before" = "$(all_files)" ]; then echo "It was the latest version already, installed again."; else echo "Updated to the latest version."; fi
+	[ "$1" != check ] || return 0
+	if [ "$before" = "$(all_files "$BASE_DIR")" ]; then echo "It was the latest version already, installed again."; else echo "Updated to the latest version."; fi
 }
 
 # take_over: settings of ddnsmgr, as this was called before. Both would update the same names.
@@ -647,23 +662,63 @@ do_status() {
 	[ ! -f "$RUN_DIR/history" ] || { echo "Recent:"; tail -n 8 "$RUN_DIR/history" | sed 's/^/  /'; }
 }
 
-yn() { printf '  %-44s %s\n' "$1" "$([ "$2" = 1 ] && echo yes || echo "NO - $3")"; [ "$2" = 1 ] || BAD=1; }
-yes() { "$@" >/dev/null 2>&1 && echo 1 || echo 0; }
+# yn WHAT 0|1 HINT: one line of the report, also for the page
+yn() {
+	printf '  %-50s %s\n' "$1" "$([ "$2" = 1 ] && echo yes || echo "NO - $3")"
+	printf '%s{"what":%s,"ok":%s,"hint":%s}' "$SEP" "$(js "$1")" "$2" "$(js "$3")" >> "$RUN_DIR/report.new"
+	SEP=","; [ "$2" = 1 ] || BAD=1
+}
+yes() { if "$@" >/dev/null 2>&1; then echo 1; else echo 0; fi; }
+svc_error() { # SLOT
+	sed 's/{"id":/\n&/g' "$WEB_DIR/status.json" 2>/dev/null | sed -n "s/^{\"id\":$1,.*\"dns6\":\"[^\"]*\",\"error\":\"\([^\"]*\)\".*/\1/p"
+}
+hooks_there() { local h; for h in $HOOKS; do grep -q "# $NAME\$" "$SCRIPTS_DIR/$h" 2>/dev/null || return 1; done; }
 
 do_doctor() {
-	BAD=0
-	echo "$TITLE $VERSION on $(nvram get productid) $(nvram get buildno)_$(nvram get extendno)"
-	yn "${NAME}d belongs to this version" "$(yes bin_matches "$BIN")" "run: $SELF update"
-	yn "${NAME}d runs on this router" "$(yes "$BIN" -version)" "please report the model"
-	yn "JFFS and custom scripts" "$([ "$(nvram get jffs2_on)$(nvram get jffs2_scripts)" = 11 ] && echo 1 || echo 0)" "Administration > System"
-	yn "The clock is set" "$([ "$(date +%Y)" -ge 2024 ] && echo 1 || echo 0)" "no certificate can be checked before that"
-	yn "On the web page" "$(yes grep -q "/user/$NAME/" "$WWW/$PAGE")" "run: $SELF install"
-	yn "HTTPS to the internet" "$(yes curl -s --proto '=https' --max-time 15 -o /dev/null https://1.1.1.1/)" "nothing can be updated"
+	local n e free model S ON PROVIDER HOST4 HOST6 USERNAME TOKEN URL MATCH
+	BAD=0 SEP=""; web_status
+	model="$(nvram get productid) $(nvram get buildno)_$(nvram get extendno)"
+	echo "$TITLE $VERSION on $model"
+	printf '{"title":%s,"items":[' "$(js "$TITLE $VERSION on $model")" > "$RUN_DIR/report.new"
+	yn "Daemon and script belong together" "$(yes bin_matches "$BIN")" "update it"
+	yn "Daemon runs on this router" "$(yes "$BIN" -version)" "please report the model"
+	yn "JFFS and custom scripts are on" "$([ "$(nvram get jffs2_on)$(nvram get jffs2_scripts)" = 11 ] && echo 1 || echo 0)" "switch them on under Administration - System"
+	free=$(df -k "$BASE_DIR" 2>/dev/null | awk 'END { print $(NF - 2) }')
+	yn "Free space in /jffs" "$(is_uint "$free" && [ "$free" -lt 600 ] && echo 0 || echo 1)" "only $free KB, updating needs 600"
+	yn "Starts with the router" "$(yes hooks_there)" "update it"
+	yn "On the DDNS page" "$(yes grep -q "/user/$NAME/" "$WWW/$PAGE")" "run: refresh"
+	yn "Clock is set" "$([ "$(date +%Y)" -ge 2024 ] && echo 1 || echo 0)" "no certificate can be checked before that"
+	yn "HTTPS to the internet" "$(yes curl -s --proto '=https' --max-time 15 -o /dev/null https://1.1.1.1/)" "nothing can be updated at the moment"
 	if [ "$ENABLED" = 1 ]; then
-		yn "${NAME}d is running" "$(yes daemon_up)" "run: $SELF restart"
+		yn "Daemon is running" "$(yes daemon_up)" "restart it"
+		yn "Checked every minute" "$(cru l 2>/dev/null | grep -q "#$NAME#" && echo 1 || echo 0)" "restart it"
 		[ "$FIREWALL" = 0 ] || yn "Firewall rules for its connections" "$([ "$(get fw.state)" = on ] && echo 1 || echo 0)" "$(get fw.state)"
-	else echo "  It is switched off."; fi
+		for n in $(active); do
+			svc_load "$n"; e=$(svc_error "$n")
+			yn "Service $n: $PROVIDER ${HOST4:-$HOST6}" "$([ -z "$e" ] && echo 1 || echo 0)" "$e"
+		done
+		[ -n "$(active)" ] || yn "There is a service" 0 "add one, or switch one on"
+	else yn "Switched on" 0 "nothing is updated"; fi
+	echo "]}" >> "$RUN_DIR/report.new"; mv "$RUN_DIR/report.new" "$RUN_DIR/report.json"
 	return "$BAD"
+}
+
+# do_backup FILE, do_restore FILE: all settings, tokens included
+do_backup() {
+	[ -n "$1" ] || die "usage: backup FILE"
+	( umask 077; cp "$CONF" "$1" ) 2>/dev/null && chmod 600 "$1" || die "could not write $1"
+	echo "Saved in $1. The tokens are in it: keep it to yourself."
+}
+do_restore() {
+	local p n keep="$CONF"
+	[ -f "$1" ] || die "usage: restore FILE"
+	grep -q '^# end' "$1" || die "this is not a complete backup. Nothing was changed."
+	CONF="$1"; conf_load; CONF="$keep"
+	p=$(global_problem)
+	for n in $(services); do [ -n "$p" ] || { p=$(svc_problem "$n"); p="${p:+service $n: $p}"; }; done
+	[ -z "$p" ] || die "$p. Nothing was changed."
+	if [ "$ENABLED" = 1 ]; then do_enable >/dev/null; else do_disable; fi
+	echo "The settings are back, $(services | grep -c .) services."
 }
 
 usage() {
@@ -671,7 +726,6 @@ usage() {
 	$TITLE $VERSION - DDNS at several providers, next to the router's own
 
 	  status                 addresses, all services, recent events
-	  doctor                 what this router supports, and what is wrong
 	  enable | disable       the switch
 	  add KEY=VALUE ...      add a service, asks for the token if it is not given
 	  set N KEY=VALUE ...    change service N
@@ -681,8 +735,17 @@ usage() {
 	  del N                  remove service N
 	  set KEY=VALUE ...      change a general setting
 	  settings               show all settings
-	  restart | reset        start it again | back to the defaults
-	  install | update | uninstall
+
+	Maintenance
+	  doctor                 checks everything, and says what is wrong
+	  update check           is there a newer version on GitHub?
+	  update                 installs it, settings are kept
+	  refresh                puts the page and its status in order
+	  restart                starts the daemon, the rules and the hooks again
+	  log | clearlog         recent events
+	  backup FILE            saves all settings, restore FILE brings them back
+	  reset                  back to the defaults, without any service
+	  install | uninstall
 
 	PROVIDER    $PROVIDERS
 	HOST        host name for IPv4 and IPv6. Or HOST4 and HOST6, for one or different names
@@ -701,7 +764,7 @@ main() {
 	mkdir -p "$RUN_DIR" && chmod 700 "$RUN_DIR"
 	conf_load
 	case "$cmd" in
-		install|uninstall|enable|disable|add|set|on|off|token|del|restart|reset)
+		install|uninstall|enable|disable|add|set|on|off|token|del|restart|reset|refresh|restore)
 			# The installer that an update starts is part of it
 			[ -n "$MULTIDDNS_LOCKED" ] || lock_take || die "busy, try again later"
 			conf_load ;;
@@ -710,7 +773,12 @@ main() {
 	case "$cmd" in
 		install) do_install ;;
 		uninstall) do_uninstall ;;
-		update) do_update || exit 1 ;;
+		update) case "$1" in ''|check) ;; *) die "usage: update [check]" ;; esac; do_update "$1" || exit 1 ;;
+		refresh) web_mount || echo "It could not be added to the web page."; web_status; echo "Done." ;;
+		log) cat "$RUN_DIR/history" 2>/dev/null || echo "Nothing yet" ;;
+		clearlog) clear history; web_status ;;
+		backup) do_backup "$1" ;;
+		restore) do_restore "$1"; web_status ;;
 		enable) do_enable >/dev/null; do_status ;;
 		disable) do_disable; web_status ;;
 		restart) [ "$ENABLED" = 1 ] || die "it is switched off"; daemon_stop; do_enable >/dev/null; do_status ;;

@@ -31,6 +31,8 @@ M
 m cru <<'M'
 #!/bin/bash
 echo "$*" >> "$W/cru"
+case "$1" in a) echo "$3 #$2#" > "$W/cru.$2" ;; d) rm -f "$W/cru.$2" ;; l) cat "$W"/cru.* 2>/dev/null ;; esac
+true
 M
 m service <<'M'
 #!/bin/bash
@@ -382,15 +384,33 @@ N=$(reqs); nv wan0_ipaddr 198.51.100.20; sleep 3; eq "no daemon, no rules, nothi
 
 echo "== update"
 mkdir -p "$W/pkg/multi-ddns-mgr-asus-merlin-fw-main"; cp "$W/src"/* "$W/pkg/multi-ddns-mgr-asus-merlin-fw-main/"; echo '// newer' >> "$W/pkg/multi-ddns-mgr-asus-merlin-fw-main/multiddns.js"
+pack_good() { cp "$W/addon"/multiddns.js "$W/addon"/multiddns.sh "$W/addon"/multiddnsd "$W/pkg/multi-ddns-mgr-asus-merlin-fw-main/"; pack; }
 pack() { tar czf "$W/new.tar.gz" -C "$W/pkg" .; }; pack
 web '520;ENABLED=1'; web '521;ACTION=update'; has "from the page" "$(cat "$J")" '"req":"521","error":"","provider":"","report":"Updated to the latest version'
 has "the page gets the new script" "$(tail -n 1 "$W/www/user/multiddns/multiddns.js")" "// newer"; has "running, settings kept" "$(D status)" " - running"; has "services too" "$(D status)" "web2.dedyn.io"
 has "again" "$(D update)" "latest version already"
 echo 'if' > "$W/pkg/multi-ddns-mgr-asus-merlin-fw-main/multiddns.sh"; pack; has "a broken download changes nothing" "$(D update)" "not usable, nothing was changed"; has "still running" "$(D status)" " - running"
-has "doctor" "$(D doctor)" "multiddnsd is running  *yes"
+has "doctor" "$(D doctor)" "Daemon is running  *yes"
 
 nv wan0_ipaddr "$(cat "$W/nvram.before/wan0_ipaddr")"; diff -r "$W/nvram" "$W/nvram.before" >/dev/null && ok "no firmware setting was changed by any of this" || bad "nvram" "$(diff -r "$W/nvram" "$W/nvram.before")"
 eq "and no firmware service was touched" "$(cat "$W/service" 2>/dev/null)" ""
+
+echo "== tools"
+has "update check: the same" "$(pack_good; D update check)" "This is the latest version"
+echo '// newest' >> "$W/pkg/multi-ddns-mgr-asus-merlin-fw-main/multiddns.js"; pack; S=$(md5sum < "$W/addon/multiddns.js")
+web '530;ACTION=checkupdate'; has "update check from the page: there is one" "$(cat "$J")" '"report":"There is an update on GitHub'; eq "and nothing was installed" "$(md5sum < "$W/addon/multiddns.js")" "$S"
+has "update check offline" "$(rm "$W/new.tar.gz"; D update check)" "could not download it"
+web '531;ACTION=doctor'; R="$W/www/user/multiddns/report.json"; python3 -m json.tool "$R" >/dev/null && ok "report is valid JSON" || bad "JSON" "$(cat "$R")"; hasnt "all is well" "$(cat "$R")" '"ok":0'
+has "services are in it" "$(cat "$R")" 'Service 2: duckdns w.duckdns.org'
+D set 2 TOKEN=bad >/dev/null; web '532;ACTION=doctor'; has "a failing service, with the reason" "$(cat "$R")" 'w.duckdns.org","ok":0,"hint":"DuckDNS refused'; D set 2 TOKEN=duck
+P=$(pgrep -f "$W/addon/multiddnsd" | head -1); web '533;ACTION=restart'; has "restarted" "$(D status)" " - running"; [ "$(pgrep -f "$W/addon/multiddnsd" | head -1)" != "$P" ] && ok "with a new process" || bad "same process"
+umount_page() { cat "$W/page.orig" > "$PAGE"; rm -f "$W/under.$(basename "$PAGE")"; }; umount_page; rm "$J"; D refresh >/dev/null; has "refresh: the page is back" "$(cat "$PAGE")" "multiddns.js?v="; [ -s "$J" ] && ok "and its status" || bad "status"
+D backup "$W/backup" >/dev/null; eq "backup is private" "$(stat -c %a "$W/backup")" 600; B=$(D settings)
+web '534;ACTION=reset'; has "reset: off" "$(D status)" " - off"; hasnt "without services" "$(D settings)" "Service"
+echo ENABLED=1 > "$W/half"; has "half a backup is refused" "$(D restore "$W/half")" "not a complete backup"; printf 'ENABLED=1\nS1_PROVIDER=x\n# end\n' > "$W/half"; has "a wrong one too" "$(D restore "$W/half")" "service 1: unknown provider"; has "and nothing was changed" "$(D status)" " - off"
+D restore "$W/backup" >/dev/null; eq "restored" "$(D settings)" "$B"; has "and running" "$(D status)" " - running"; grep -q 's3cr' "$W/addon/multiddns.conf" && ok "with the tokens" || bad "tokens"
+D clearlog; eq "log" "$(D log)" "Nothing yet"
+nv wan0_ipaddr "$(cat "$W/nvram.before/wan0_ipaddr")"
 
 echo "== uninstall"
 D uninstall >/dev/null

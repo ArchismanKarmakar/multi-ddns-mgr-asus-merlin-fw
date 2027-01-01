@@ -101,6 +101,9 @@ var CSS = ".mdm-off { display:none !important; } tr.mdm-on { display:table-row !
 "#mdm .mdm-in { width:100%; max-width:380px; height:34px; padding:0 10px; margin:0; border:1px solid rgba(255,255,255,.22); border-radius:6px; background:rgba(0,0,0,.28); color:var(--text); font:13px Arial,Helvetica,sans-serif; } #mdm .mdm-in::placeholder { color:#A3AFB4; }" +
 "#mdm select.mdm-in { width:auto; min-width:200px; } #mdm select.mdm-in option { background:#2F3A3E; color:#FFFFFF; } #mdm .mdm-num { width:64px; }" +
 ".mdm-h { font-size:15px; font-weight:bold; margin-bottom:4px; } .mdm-sub { color:var(--dim); max-width:62em; }" +
+/* tools */
+".mdm-tool { display:flex; align-items:center; gap:20px; padding:12px 0; border-top:1px solid var(--line); } .mdm-h + .mdm-tool { border-top:0; } #mdm .mdm-tool p { flex:1; color:var(--dim); } #mdm .mdm-tool .mdm-btn { width:140px; flex:none; }" +
+"#mdm_report { padding:4px 0 14px; } .mdm-item { display:grid; grid-template-columns:20px 1fr; gap:0 8px; padding:3px 0; overflow-wrap:anywhere; }" +
 /* rest */
 "#mdm_history { margin:0; padding:12px 14px; max-height:360px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--card); border:1px solid var(--line); border-radius:10px; font:12px/1.7 var(--mono); color:var(--text); }" +
 ".mdm-msg { margin-top:14px; padding:10px 14px; border-radius:6px; background:var(--card); border:1px solid currentColor; font-weight:bold; overflow-wrap:anywhere; } .mdm-msg.mdm-wait { border-color:var(--line); font-weight:normal; }" +
@@ -120,6 +123,7 @@ function text(id, max, cls, type) {
 function list(id, options) {
 	return '<select id="mdm_' + id + '" class="mdm-in">' + $.map(options, function(o) { return '<option value="' + o[0] + '">' + o[1] + "</option>"; }).join("") + "</select>";
 }
+function tool(what, label, text) { return '<div class="mdm-tool"><p>' + text + "</p>" + btn(what, label) + "</div>"; }
 function pane(id, content) { return '<div id="mdm_p_' + id + '" role="tabpanel" style="display:none;">' + content + "</div>"; }
 
 function build() {
@@ -128,7 +132,7 @@ function build() {
 	return '<div id="mdm" class="mdm-off ' + theme + '">' +
 	'<div class="mdm-head"><div class="mdm-top"><div><div class="mdm-title">Multi DDNS Manager</div><p id="mdm_sum" class="mdm-dim">Loading...</p></div>' + sw('id="mdm_on" disabled', false, "Multi DDNS Manager") + "</div>" +
 		'<div class="mdm-addr"><div><b>IPv4</b><span id="mdm_ip4" class="mdm-mono"></span></div><div><b>IPv6</b><span id="mdm_ip6" class="mdm-mono"></span></div></div></div>' +
-	'<div class="mdm-tabs" role="tablist">' + $.map([["services", "Services"], ["protect", "Protection"], ["settings", "Settings"], ["log", "Log"]], function(t) {
+	'<div class="mdm-tabs" role="tablist">' + $.map([["services", "Services"], ["protect", "Protection"], ["settings", "Settings"], ["tools", "Tools"], ["log", "Log"]], function(t) {
 		return '<button type="button" role="tab" class="mdm-tab" data-tab="' + t[0] + '">' + t[1] + "</button>"; }).join("") +
 		"<span></span>" + btn("refresh", "Refresh", "mdm-link") + "</div>" +
 	pane("services", '<div id="mdm_list"><div id="mdm_rows"></div><div class="mdm-foot">' + btn("add", "Add service", "mdm-btn mdm-main") + btn("update", "Send all now") + "</div></div>" +
@@ -152,9 +156,18 @@ function build() {
 		row("IP4_SOURCE", "IPv4 address from", list("IP4_SOURCE", [["auto", "Automatic"], ["wan", "WAN connection"], ["web", "Ask a web service"]]), "Automatic asks a web service only behind another router") +
 		row("IP6_SOURCE", "IPv6 address from", list("IP6_SOURCE", [["auto", "Automatic"], ["lan", "LAN side of the router"], ["wan", "WAN connection"]])) +
 		row("VERIFY_MIN", "Check the DNS every", text("VERIFY_MIN", 2, "mdm-num") + " minutes", "Looks up every name, and sends it again if the answer is wrong. 5 to 60") +
-		row("FORCE_DAYS", "Send again every", text("FORCE_DAYS", 2, "mdm-num") + " days without a change", "So that free names do not expire. 0: never") +
-		row("version", "Version", '<span id="mdm_version" style="margin-right:14px;"></span>' + btn("selfupdate", "Update"), "Installs the latest version from GitHub. Settings are kept.") +
-		row("uninstall", "Uninstall", btn("uninstall", "Uninstall"), "Removes Multi DDNS Manager and its settings. ASUS DDNS stays as it is.") + "</div>") +
+		row("FORCE_DAYS", "Send again every", text("FORCE_DAYS", 2, "mdm-num") + " days without a change", "So that free names do not expire. 0: never") + "</div>") +
+	pane("tools", '<div class="mdm-card"><div class="mdm-h">Maintenance</div>' +
+		tool("doctor", "Check", "Looks at the daemon, the firewall rules, the connection and every service, and says what is wrong") +
+		'<div id="mdm_report" style="display:none;"></div>' +
+		tool("checkupdate", "Check for update", 'Installed: version <span id="mdm_version"></span>') +
+		tool("selfupdate", "Update", "Installs the latest version from GitHub. Settings are kept") +
+		tool("refresh", "Refresh", "Reads the status again. It is also read every 30 seconds while this page is open") +
+		tool("update", "Send all", "Sends every address to every service again, even if nothing has changed") +
+		tool("restart", "Restart", "Starts the daemon and its firewall rules again") + "</div>" +
+		'<div class="mdm-card"><div class="mdm-h">Reset and remove</div>' +
+		tool("reset", "Reset", "Deletes all services and settings of Multi DDNS Manager and switches it off. ASUS DDNS stays as it is") +
+		tool("uninstall", "Uninstall", "Removes Multi DDNS Manager from the router. ASUS DDNS stays as it is") + "</div>") +
 	pane("log", '<pre id="mdm_history"></pre><div class="mdm-foot">' + btn("clearlog", "Clear log") + "</div>") +
 	'<div id="mdm_msg" role="status" style="display:none;"></div></div>';
 }
@@ -313,12 +326,37 @@ function answered(r) {
 			break;
 		case "send": message(r.provider || "Sent again.", !!r.provider); break;
 		case "remove": message("Service removed."); break;
+		case "doctor": message(""); report(); break;
+		case "checkupdate": message(r.report, /latest/.test(r.report) ? "good" : "wait"); break;
+		case "restart": message(r.provider || "Restarted.", !!r.provider); break;
+		case "reset": starting = false; fillForm(); edit(null); message("Everything is back to the defaults, and off."); break;
 		case "selfupdate":
 			message(r.report + " Loading the page again...");
 			setTimeout(function() { location.reload(); }, 3000);
 			break;
 		default: message(dirty ? UNSAVED : "", "wait");
 	}
+}
+
+// What the check has found
+function report() {
+	$.ajax({ url:"/user/multiddns/report.json", dataType:"json", cache:false, timeout:8000,
+		success: function(d) {
+			var bad = $.grep(d.items, function(x) { return !x.ok; }).length, plain = d.title + "\n";
+			$id("report").html($.map(d.items, function(x) {
+				plain += (x.ok ? "ok   " : "NO   ") + x.what + (x.ok ? "" : ": " + x.hint) + "\n";
+				return '<div class="mdm-item"><span class="mdm-' + (x.ok ? 'good">&#10003;' : 'bad">&#10007;') + "</span><div>" + esc(x.what) + (x.ok ? "" : '<div class="mdm-bad">' + esc(x.hint) + "</div>") + "</div></div>";
+			}).join("") + '<div style="margin-top:8px;">' + btn("copy", "Copy report", "mdm-link") + "</div>").data("plain", plain).show();
+			message(bad ? bad + (bad === 1 ? " thing needs" : " things need") + " attention, see the list." : "Everything is in order.", !!bad);
+		},
+		error: function() { message("The report could not be read. Try again.", true); } });
+}
+function copyReport() {
+	var t = $("<textarea>").val($id("report").data("plain")).appendTo("#mdm"), ok;
+	t[0].select();
+	try { ok = document.execCommand("copy"); } catch (e) {}
+	t.remove();
+	message(ok ? "Copied." : "This browser does not allow copying.", !ok);
 }
 
 /* ---- switches ---- */
@@ -495,6 +533,13 @@ function run(what, id) {
 		case "refresh": return send("ACTION=refresh", what, "Reading the status...");
 		case "update": return send("ACTION=sendall", what, "Sending everything again, this takes a few seconds...");
 		case "send": return send("ACTION=send" + id, what, "Sending again...");
+		case "doctor": $id("report").hide(); return send("ACTION=doctor", what, "Checking, this takes a few seconds...");
+		case "copy": return copyReport();
+		case "checkupdate": return send("ACTION=checkupdate", what, "Asking GitHub...");
+		case "restart": return send("ACTION=restart", what, "Restarting...");
+		case "reset":
+			if (!confirm("Delete all services and settings of Multi DDNS Manager, and switch it off? The names stay at the providers. ASUS DDNS stays as it is.")) return;
+			return send("ACTION=reset", what, "Resetting...");
 		case "clearlog": return send("ACTION=clearlog", what, "Clearing...");
 		case "selfupdate":
 			if (!confirm("Download the latest version from GitHub and install it?")) return;

@@ -55,7 +55,7 @@ scp -O multiddns.sh multiddns.js multiddnsd admin@192.168.50.1:/tmp/
 ssh admin@192.168.50.1 sh /tmp/multiddns.sh install
 ```
 
-`install` only adds the entry. Nothing is sent until you switch it on. **To update**, press *Update* under *Settings* on the page, or run
+`install` only adds the entry. Nothing is sent until you switch it on. **To update**, press *Update* under *Tools* on the page, or run
 
 ```sh
 /jffs/addons/multi-ddns-mgr-asus-merlin-fw/multiddns.sh update
@@ -84,7 +84,6 @@ ASUS DDNS updates IPv6 only if *IPv6 Update* is on in its settings.
 ```sh
 alias multiddns=/jffs/addons/multi-ddns-mgr-asus-merlin-fw/multiddns.sh
 
-multiddns doctor                 # what this router supports, and what is wrong
 multiddns add PROVIDER=desec HOST=name.dedyn.io      # asks for the token, without showing it
 multiddns add PROVIDER=duckdns HOST=name.duckdns.org
 multiddns enable
@@ -95,8 +94,25 @@ multiddns set 2 HOST=other.duckdns.org
 multiddns token 2
 multiddns del 2
 multiddns settings; multiddns set VERIFY_MIN=10 FIREWALL=1
-multiddns disable; multiddns restart; multiddns reset
+multiddns disable
 ```
+
+### Maintenance
+
+All of these are under *Tools* on the page, except for the backup, which has your tokens in it.
+
+| On the page | Command | |
+|---|---|---|
+| Check | `doctor` | looks at the daemon, the firewall rules, the connection and every service, and says what is wrong. The report can be copied; there are no tokens in it |
+| Check for update | `update check` | is there a newer version on GitHub? |
+| Update | `update` | installs it, settings are kept |
+| Refresh | `refresh` | reads the status again. The command also puts the page back in order |
+| Send all | `send` | sends every address again |
+| Restart | `restart` | starts the daemon and its firewall rules again |
+| Clear log (*Log*) | `log`, `clearlog` | recent events |
+| Reset | `reset` | deletes all services and settings, and switches it off |
+| Uninstall | `uninstall` | removes every trace |
+| | `backup FILE`, `restore FILE` | all settings, tokens included |
 
 ## When it updates
 
